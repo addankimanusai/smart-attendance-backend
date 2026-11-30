@@ -256,8 +256,33 @@ router.get('/export/pdf', protect, facultyOrAdmin, async (req, res) => {
       doc.save();
       doc.rect(0, 0, pageWidth, 112).fill(colors.navy);
       doc.rect(0, 108, pageWidth, 4).fill(colors.blue);
-      doc.circle(left + 18, 42, 18).fill(colors.blue);
-      doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(11).text('SA', left + 10, 37, { lineBreak: false });
+      // Match the sidebar brand: a white academic-cap mark on a blue rounded square.
+      const logoX = left;
+      const logoY = 24;
+      const logoCenterX = logoX + 18;
+      const logoCenterY = logoY + 18;
+      doc.roundedRect(logoX, logoY, 36, 36, 8).fill(colors.blue);
+      doc.fillColor('#FFFFFF')
+        .moveTo(logoCenterX - 12, logoCenterY - 4)
+        .lineTo(logoCenterX, logoCenterY - 10)
+        .lineTo(logoCenterX + 12, logoCenterY - 4)
+        .lineTo(logoCenterX, logoCenterY + 2)
+        .closePath()
+        .fill();
+      doc.fillColor('#FFFFFF')
+        .moveTo(logoCenterX - 8, logoCenterY - 1)
+        .lineTo(logoCenterX, logoCenterY + 3)
+        .lineTo(logoCenterX + 8, logoCenterY - 1)
+        .lineTo(logoCenterX + 8, logoCenterY + 5)
+        .lineTo(logoCenterX, logoCenterY + 9)
+        .lineTo(logoCenterX - 8, logoCenterY + 5)
+        .closePath()
+        .fill();
+      doc.strokeColor('#FFFFFF').lineWidth(1.2)
+        .moveTo(logoCenterX + 10, logoCenterY - 4)
+        .lineTo(logoCenterX + 10, logoCenterY + 7)
+        .stroke();
+      doc.circle(logoCenterX + 10, logoCenterY + 8.5, 1.5).fill('#FFFFFF');
       doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(18).text('Smart Attendance', left + 48, 29);
       doc.fillColor('#C7D2FE').font('Helvetica').fontSize(9).text('Attendance Management System', left + 48, 53);
       doc.roundedRect(pageWidth - left - 112, 29, 112, 26, 13).fill('#263969');
