@@ -255,10 +255,13 @@ router.get('/export/pdf', protect, facultyOrAdmin, async (req, res) => {
     const drawHeader = () => {
       doc.save();
       doc.rect(0, 0, pageWidth, 112).fill(colors.navy);
+      doc.rect(0, 108, pageWidth, 4).fill(colors.blue);
       doc.circle(left + 18, 42, 18).fill(colors.blue);
-      doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(15).text('SA', left + 8, 36, { width: 20, align: 'center' });
+      doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(11).text('SA', left + 10, 37, { lineBreak: false });
       doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(18).text('Smart Attendance', left + 48, 29);
       doc.fillColor('#C7D2FE').font('Helvetica').fontSize(9).text('Attendance Management System', left + 48, 53);
+      doc.roundedRect(pageWidth - left - 112, 29, 112, 26, 13).fill('#263969');
+      doc.fillColor('#DBEAFE').font('Helvetica-Bold').fontSize(7.5).text('OFFICIAL REPORT', pageWidth - left - 112, 39, { width: 112, align: 'center', lineBreak: false });
       doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(24).text('Attendance Report', left, 132);
       doc.fillColor(colors.slate).font('Helvetica').fontSize(10).text(`Reporting period: ${periodLabel}`, left, 165);
       doc.restore();
