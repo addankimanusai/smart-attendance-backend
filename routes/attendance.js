@@ -217,44 +217,120 @@ router.get('/export/pdf', protect, facultyOrAdmin, async (req, res) => {
       .populate('studentId', 'rollNumber name department year')
       .sort({ date: -1 });
 
-    const doc = new PDFDocument({ margin: 50 });
+    const presentCount = records.filter((record) => record.status === 'Present').length;
+    const absentCount = records.length - presentCount;
+    const attendanceRate = records.length ? Math.round((presentCount / records.length) * 100) : 0;
+
+    const doc = new PDFDocument({
+      size: 'A4',
+      margins: { top: 48, right: 48, bottom: 52, left: 48 },
+      bufferPages: true,
+    });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'attachment; filename=attendance_report.pdf');
     doc.pipe(res);
 
-    // Title
-    doc.fontSize(20).text('Attendance Report', { align: 'center' });
-    doc.moveDown();
+    const pageWidth = doc.page.width;
+    const pageHeight = doc.page.height;
+    const contentWidth = pageWidth - 96;
+    const left = 48;
+    const colors = {
+      navy: '#172554',
+      blue: '#3B82F6',
+      indigo: '#4F46E5',
+      slate: '#475569',
+      muted: '#94A3B8',
+      border: '#E2E8F0',
+      surface: '#F8FAFC',
+      green: '#059669',
+      greenSurface: '#ECFDF5',
+      red: '#DC2626',
+      redSurface: '#FEF2F2',
+    };
 
-    if (startDate && endDate) {
-      doc.fontSize(12).text(`Period: ${startDate} to ${endDate}`, { align: 'center' });
-      doc.moveDown();
-    }
+    const periodLabel = startDate && endDate
+      ? `${new Date(startDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })} - ${new Date(endDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}`
+      : 'All recorded attendance';
 
-    // Table header
-    doc.fontSize(10).font('Helvetica-Bold');
-    doc.text('Roll No', 50, doc.y, { continued: true, width: 80 });
-    doc.text('Name', 130, doc.y, { continued: true, width: 120 });
-    doc.text('Dept', 250, doc.y, { continued: true, width: 80 });
-    doc.text('Date', 330, doc.y, { continued: true, width: 100 });
-    doc.text('Status', 430, doc.y, { width: 80 });
-    doc.moveDown(0.5);
-    doc.moveTo(50, doc.y).lineTo(550, doc.y).stroke();
-    doc.moveDown(0.5);
+    const drawHeader = () => {
+      doc.save();
+      doc.rect(0, 0, pageWidth, 112).fill(colors.navy);
+      doc.circle(left + 18, 42, 18).fill(colors.blue);
+      doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(15).text('SA', left + 8, 36, { width: 20, align: 'center' });
+      doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(18).text('Smart Attendance', left + 48, 29);
+      doc.fillColor('#C7D2FE').font('Helvetica').fontSize(9).text('Attendance Management System', left + 48, 53);
+      doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(24).text('Attendance Report', left, 132);
+      doc.fillColor(colors.slate).font('Helvetica').fontSize(10).text(`Reporting period: ${periodLabel}`, left, 165);
+      doc.restore();
+    };
 
-    // Table rows
-    doc.font('Helvetica').fontSize(9);
-    records.forEach((r) => {
-      if (r.studentId && doc.y < 700) {
-        const date = new Date(r.date).toLocaleDateString();
-        doc.text(r.studentId.rollNumber, 50, doc.y, { continued: true, width: 80 });
-        doc.text(r.studentId.name, 130, doc.y, { continued: true, width: 120 });
-        doc.text(r.studentId.department, 250, doc.y, { continued: true, width: 80 });
-        doc.text(date, 330, doc.y, { continued: true, width: 100 });
-        doc.text(r.status, 430, doc.y, { width: 80 });
-        doc.moveDown(0.3);
+    const drawMetric = (x, label, value, accent, surface) => {
+      const width = (contentWidth - 24) / 3;
+      doc.roundedRect(x, 200, width, 68, 10).fill(surface).strokeColor(colors.border).lineWidth(0.5).stroke();
+      doc.roundedRect(x + 14, 215, 5, 34, 2).fill(accent);
+      doc.fillColor(colors.muted).font('Helvetica-Bold').fontSize(8).text(label.toUpperCase(), x + 31, 215);
+      doc.fillColor(colors.navy).font('Helvetica-Bold').fontSize(18).text(String(value), x + 31, 231);
+    };
+
+    const drawTableHeader = (y) => {
+      doc.roundedRect(left, y, contentWidth, 28, 6).fill(colors.navy);
+      doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(8);
+      doc.text('ROLL NUMBER', left + 12, y + 10, { width: 84 });
+      doc.text('STUDENT NAME', left + 104, y + 10, { width: 128 });
+      doc.text('DEPARTMENT', left + 240, y + 10, { width: 95 });
+      doc.text('DATE', left + 344, y + 10, { width: 74 });
+      doc.text('STATUS', left + 429, y + 10, { width: 56, align: 'center' });
+      return y + 36;
+    };
+
+    drawHeader();
+    drawMetric(left, 'Total records', records.length, colors.indigo, '#EEF2FF');
+    drawMetric(left + (contentWidth - 24) / 3 + 12, 'Present', presentCount, colors.green, colors.greenSurface);
+    drawMetric(left + ((contentWidth - 24) / 3 + 12) * 2, 'Attendance rate', `${attendanceRate}%`, colors.blue, '#EFF6FF');
+
+    doc.fillColor(colors.slate).font('Helvetica').fontSize(9).text(
+      `${presentCount} present and ${absentCount} absent entries`,
+      left,
+      284,
+    );
+    let y = drawTableHeader(304);
+
+    records.filter((record) => record.studentId).forEach((record, index) => {
+      const rowHeight = 31;
+      if (y + rowHeight > pageHeight - 54) {
+        doc.addPage();
+        y = drawTableHeader(48);
       }
+
+      if (index % 2 === 0) {
+        doc.rect(left, y - 4, contentWidth, rowHeight).fill(colors.surface);
+      }
+      doc.strokeColor(colors.border).lineWidth(0.5).moveTo(left, y + rowHeight - 4).lineTo(left + contentWidth, y + rowHeight - 4).stroke();
+
+      doc.fillColor(colors.navy).font('Helvetica').fontSize(8.5);
+      doc.text(record.studentId.rollNumber, left + 12, y + 7, { width: 84, ellipsis: true });
+      doc.text(record.studentId.name, left + 104, y + 7, { width: 128, ellipsis: true });
+      doc.fillColor(colors.slate).text(record.studentId.department, left + 240, y + 7, { width: 95, ellipsis: true });
+      doc.text(new Date(record.date).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }), left + 344, y + 7, { width: 74 });
+
+      const isPresent = record.status === 'Present';
+      const badgeColor = isPresent ? colors.green : colors.red;
+      const badgeSurface = isPresent ? colors.greenSurface : colors.redSurface;
+      doc.roundedRect(left + 426, y + 4, 62, 18, 9).fill(badgeSurface);
+      doc.fillColor(badgeColor).font('Helvetica-Bold').fontSize(7.5).text(record.status.toUpperCase(), left + 426, y + 10, { width: 62, align: 'center' });
+      y += rowHeight;
     });
+
+    const pages = doc.bufferedPageRange();
+    for (let pageIndex = 0; pageIndex < pages.count; pageIndex += 1) {
+      doc.switchToPage(pageIndex);
+      // Draw the footer inside the printable region. PDFKit otherwise creates
+      // additional blank pages when text flows below the page margin.
+      doc.page.margins.bottom = 0;
+      doc.strokeColor(colors.border).lineWidth(0.5).moveTo(left, pageHeight - 38).lineTo(left + contentWidth, pageHeight - 38).stroke();
+      doc.fillColor(colors.muted).font('Helvetica').fontSize(7.5).text('Smart Attendance Management System', left, pageHeight - 29, { width: 220, lineBreak: false });
+      doc.text(`Page ${pageIndex + 1} of ${pages.count}`, pageWidth - left - 72, pageHeight - 29, { width: 72, align: 'right', lineBreak: false });
+    }
 
     doc.end();
   } catch (error) {
