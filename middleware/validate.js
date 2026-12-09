@@ -21,7 +21,13 @@ const academicYear = z.coerce.number().int().min(1).max(4);
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a valid date in YYYY-MM-DD format').refine((value) => !Number.isNaN(Date.parse(`${value}T00:00:00.000Z`)), 'Use a valid date');
 
 const validate = (schema) => (req, res, next) => {
-  const result = schema.safeParse({ body: req.body, params: req.params, query: req.query });
+  // GET and DELETE requests commonly have no body. Treat an omitted body,
+  // params, or query object as an empty object before applying strict schemas.
+  const result = schema.safeParse({
+    body: req.body ?? {},
+    params: req.params ?? {},
+    query: req.query ?? {},
+  });
   if (!result.success) {
     return res.status(400).json({
       message: 'Please correct the highlighted information.',
