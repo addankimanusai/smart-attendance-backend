@@ -2,80 +2,65 @@ const express = require('express');
 const User = require('../models/User');
 const Student = require('../models/Student');
 const { protect, adminOnly } = require('../middleware/auth');
+const { validate, schemas } = require('../middleware/validate');
 
 const router = express.Router();
+router.use(protect, adminOnly);
 
-// GET /api/users — Get all users with filters
-router.get('/', protect, adminOnly, async (req, res) => {
+router.get('/', async (req, res, next) => {
   try {
     const { status, role } = req.query;
     const filter = {};
-    if (status) filter.status = status;
-    if (role) filter.role = role;
-
-    const users = await User.find(filter).select('-password').sort({ createdAt: -1 });
-    res.json(users);
+    if (status && ['PENDING', 'APPROVED', 'REJECTED', 'BLOCKED'].includes(status)) filter.status = status;
+    if (role && ['admin', 'faculty', 'student'].includes(role)) filter.role = role;
+    const users = await User.find(filter).select('-password -tokenVersion -loginAttempts -lockUntil').sort({ createdAt: -1 });
+    return res.json(users);
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return next(error);
   }
 });
 
-// PUT /api/users/:id/status — Update user status
-router.put('/:id/status', protect, adminOnly, async (req, res) => {
+router.put('/:id/status', validate(schemas.userStatus), async (req, res, next) => {
   try {
     const { status } = req.body;
-    if (!['PENDING', 'APPROVED', 'REJECTED', 'BLOCKED'].includes(status)) {
-      return res.status(400).json({ message: 'Invalid status' });
+    if (req.params.id === req.user._id.toString() && status !== 'APPROVED') {
+      return res.status(400).json({ message: 'You cannot change your own account status.' });
     }
-
-    const user = await User.findById(req.params.id);
+    const user = await User.findById(req.params.id).select('+tokenVersion');
     if (!user) return res.status(404).json({ message: 'User not found' });
-
+    if (user.status !== status) user.tokenVersion += 1;
     user.status = status;
     await user.save();
-
-    res.json({ message: `User status updated to ${status}`, user });
+    return res.json({ message: 'User status updated', user: user.toObject({ transform: (_, result) => { delete result.password; delete result.tokenVersion; return result; } }) });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return next(error);
   }
 });
 
-// PUT /api/users/:id/role — Update user role
-router.put('/:id/role', protect, adminOnly, async (req, res) => {
+router.put('/:id/role', validate(schemas.userRole), async (req, res, next) => {
   try {
-    const { role } = req.body;
-    if (!['admin', 'faculty', 'student'].includes(role)) {
-      return res.status(400).json({ message: 'Invalid role' });
-    }
-
-    const user = await User.findById(req.params.id);
+    if (req.params.id === req.user._id.toString()) return res.status(400).json({ message: 'You cannot change your own role.' });
+    const user = await User.findById(req.params.id).select('+tokenVersion');
     if (!user) return res.status(404).json({ message: 'User not found' });
-
-    user.role = role;
+    if (user.role !== req.body.role) user.tokenVersion += 1;
+    user.role = req.body.role;
     await user.save();
-
-    res.json({ message: `User role updated to ${role}`, user });
+    return res.json({ message: 'User role updated', user: user.toObject({ transform: (_, result) => { delete result.password; delete result.tokenVersion; return result; } }) });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return next(error);
   }
 });
 
-// DELETE /api/users/:id — Delete user
-router.delete('/:id', protect, adminOnly, async (req, res) => {
+router.delete('/:id', validate(schemas.id), async (req, res, next) => {
   try {
+    if (req.params.id === req.user._id.toString()) return res.status(400).json({ message: 'You cannot delete your own account.' });
     const user = await User.findById(req.params.id);
     if (!user) return res.status(404).json({ message: 'User not found' });
-
-    await User.findByIdAndDelete(req.params.id);
-
-    // If student, remove userId link from Student collection
-    if (user.role === 'student') {
-      await Student.findOneAndUpdate({ userId: user._id }, { userId: null });
-    }
-
-    res.json({ message: 'User deleted successfully' });
+    await User.findByIdAndDelete(user._id);
+    if (user.role === 'student') await Student.findOneAndUpdate({ userId: user._id }, { userId: null });
+    return res.json({ message: 'User deleted successfully' });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return next(error);
   }
 });
 

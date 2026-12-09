@@ -2,11 +2,12 @@ const express = require('express');
 const Attendance = require('../models/Attendance');
 const Student = require('../models/Student');
 const { protect, adminOnly, facultyOrAdmin } = require('../middleware/auth');
+const { validate, schemas } = require('../middleware/validate');
 
 const router = express.Router();
 
 // POST /api/attendance/mark — Bulk mark attendance (admin/faculty only)
-router.post('/mark', protect, facultyOrAdmin, async (req, res) => {
+router.post('/mark', protect, facultyOrAdmin, validate(schemas.markAttendance), async (req, res, next) => {
   try {
     const { date, records } = req.body;
     // records = [{ studentId, status }]
@@ -30,12 +31,12 @@ router.post('/mark', protect, facultyOrAdmin, async (req, res) => {
     await Attendance.bulkWrite(operations);
     res.json({ message: `Attendance marked for ${records.length} students` });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    next(error);
   }
 });
 
 // GET /api/attendance/date/:date — Get attendance for a specific date
-router.get('/date/:date', protect, async (req, res) => {
+router.get('/date/:date', protect, facultyOrAdmin, validate(schemas.attendanceDate), async (req, res, next) => {
   try {
     const date = new Date(req.params.date);
     date.setHours(0, 0, 0, 0);
@@ -49,13 +50,21 @@ router.get('/date/:date', protect, async (req, res) => {
 
     res.json(records);
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    next(error);
   }
 });
 
 // GET /api/attendance/student/:studentId — Get attendance for a student
-router.get('/student/:studentId', protect, async (req, res) => {
+router.get('/student/:studentId', protect, validate(schemas.studentAttendance), async (req, res, next) => {
   try {
+    if (req.user.role === 'student') {
+      const ownStudent = await Student.findOne({ userId: req.user._id }).select('_id');
+      if (!ownStudent || ownStudent._id.toString() !== req.params.studentId) {
+        return res.status(403).json({ message: 'You may only view your own attendance.' });
+      }
+    } else if (!['admin', 'faculty'].includes(req.user.role)) {
+      return res.status(403).json({ message: 'Access denied.' });
+    }
     const { month, year } = req.query;
     const filter = { studentId: req.params.studentId };
 
@@ -76,12 +85,12 @@ router.get('/student/:studentId', protect, async (req, res) => {
 
     res.json({ records, stats: { total, present, absent, percentage } });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    next(error);
   }
 });
 
 // GET /api/attendance/stats — Get overall attendance statistics (admin)
-router.get('/stats', protect, async (req, res) => {
+router.get('/stats', protect, facultyOrAdmin, async (req, res, next) => {
   try {
     const totalStudents = await Student.countDocuments();
     const allRecords = await Attendance.find();
@@ -161,12 +170,12 @@ router.get('/stats', protect, async (req, res) => {
       deptStats,
     });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    next(error);
   }
 });
 
 // GET /api/attendance/export/csv — Export attendance as CSV
-router.get('/export/csv', protect, facultyOrAdmin, async (req, res) => {
+router.get('/export/csv', protect, facultyOrAdmin, validate(schemas.exportReport), async (req, res, next) => {
   try {
     const { startDate, endDate } = req.query;
     const filter = {};
@@ -195,12 +204,12 @@ router.get('/export/csv', protect, facultyOrAdmin, async (req, res) => {
     res.setHeader('Content-Disposition', 'attachment; filename=attendance_report.csv');
     res.send(csv);
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    next(error);
   }
 });
 
 // GET /api/attendance/export/pdf — Export attendance as PDF
-router.get('/export/pdf', protect, facultyOrAdmin, async (req, res) => {
+router.get('/export/pdf', protect, facultyOrAdmin, validate(schemas.exportReport), async (req, res, next) => {
   try {
     const PDFDocument = require('pdfkit');
     const { startDate, endDate } = req.query;
@@ -362,7 +371,7 @@ router.get('/export/pdf', protect, facultyOrAdmin, async (req, res) => {
 
     doc.end();
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    next(error);
   }
 });
 

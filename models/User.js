@@ -33,7 +33,21 @@ const userSchema = new mongoose.Schema(
     department: {
       type: String,
       trim: true,
-    }
+    },
+    tokenVersion: {
+      type: Number,
+      default: 0,
+      select: false,
+    },
+    loginAttempts: {
+      type: Number,
+      default: 0,
+      select: false,
+    },
+    lockUntil: {
+      type: Date,
+      select: false,
+    },
   },
   { timestamps: true }
 );

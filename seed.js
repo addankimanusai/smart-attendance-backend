@@ -9,19 +9,25 @@ async function seed() {
     await mongoose.connect(process.env.MONGODB_URI);
     console.log('✅ Connected to MongoDB');
 
+    const adminEmail = process.env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase();
+    const adminPassword = process.env.BOOTSTRAP_ADMIN_PASSWORD;
+    if (!adminEmail || !adminPassword) {
+      throw new Error('Set BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD before seeding.');
+    }
+
     // Remove all users
     await User.deleteMany({});
     console.log('🗑️  Cleared existing users');
 
-    // Create main admin user
+    // Create administrator from environment configuration - never hardcode credentials.
     const admin = await User.create({
-      name: 'Manasai Admin',
-      email: 'Manasai@msu.com',
-      password: 'ManasaiUniversity@12589',
+      name: process.env.BOOTSTRAP_ADMIN_NAME || 'System Administrator',
+      email: adminEmail,
+      password: adminPassword,
       role: 'admin',
       status: 'APPROVED'
     });
-    console.log('👤 Main Admin created: Manasai@msu.com');
+    console.log(`👤 Administrator created: ${admin.email}`);
 
     console.log('\n🎉 Seed completed successfully!');
     process.exit(0);

@@ -1,157 +1,137 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const { rateLimit } = require('express-rate-limit');
 const User = require('../models/User');
 const Student = require('../models/Student');
 const { protect } = require('../middleware/auth');
+const { validate, schemas } = require('../middleware/validate');
 
 const router = express.Router();
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  skipSuccessfulRequests: true,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { message: 'Too many sign-in attempts. Please try again in 15 minutes.' },
+});
+const registrationLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 5,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { message: 'Too many registration attempts. Please try again later.' },
+});
 
-// Generate JWT token
-const generateToken = (id) => {
-  return jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: '7d' });
-};
+const generateToken = (user) => jwt.sign(
+  { id: user._id, tokenVersion: user.tokenVersion || 0 },
+  process.env.JWT_SECRET,
+  {
+    expiresIn: process.env.JWT_EXPIRES_IN || '7d',
+    issuer: process.env.JWT_ISSUER || 'smart-attendance-api',
+    audience: process.env.JWT_AUDIENCE || 'smart-attendance-client',
+  },
+);
 
-// POST /api/auth/register
-router.post('/register', async (req, res) => {
+// Public sign-up creates only pending student or faculty accounts.
+router.post('/register', registrationLimiter, validate(schemas.register), async (req, res, next) => {
   try {
     const { name, email, password, role, rollNumber, department, year } = req.body;
-
-    // Force role to student if admin or invalid role is passed
-    const userRole = (role === 'faculty' || role === 'student') ? role : 'student';
-
-    // Check if user already exists
     const existingUser = await User.findOne({ email });
-    if (existingUser) {
-      return res.status(400).json({ message: 'User already exists with this email' });
-    }
+    if (existingUser) return res.status(409).json({ message: 'Registration could not be completed with the supplied details.' });
 
-    // If student, check if roll number is already used by another user
     let studentExists = null;
-    if (userRole === 'student' && rollNumber) {
-      studentExists = await Student.findOne({ 
-        rollNumber: { $regex: new RegExp(`^${rollNumber.trim()}$`, 'i') } 
-      });
-      if (studentExists && studentExists.userId) {
-        return res.status(400).json({ message: 'This roll number is already linked to another account' });
-      }
+    if (role === 'student') {
+      studentExists = await Student.findOne({ rollNumber });
+      if (studentExists?.userId) return res.status(409).json({ message: 'Registration could not be completed with the supplied details.' });
     }
 
-    // Create user (always PENDING from public signup)
-    const user = await User.create({ 
-      name, 
-      email, 
-      password, 
-      role: userRole,
+    const user = await User.create({
+      name,
+      email,
+      password,
+      role,
       status: 'PENDING',
-      department: userRole === 'faculty' ? department : undefined
+      department: role === 'faculty' ? department : undefined,
     });
 
-    // Handle student record
-    let studentInfo = null;
-    if (userRole === 'student') {
+    if (role === 'student') {
       if (studentExists) {
-        // Link to existing unlinked student record
-        studentInfo = await Student.findByIdAndUpdate(
-          studentExists._id,
-          { 
-            userId: user._id,
-            department: department || studentExists.department,
-            year: year || studentExists.year
-          },
-          { new: true }
-        );
-      } else if (rollNumber && department && year) {
-        // Create new student record if all info provided
-        studentInfo = await Student.create({
-          name,
-          rollNumber: rollNumber.trim(),
-          department,
-          year,
-          userId: user._id
-        });
+        await Student.findByIdAndUpdate(studentExists._id, { userId: user._id, department, year }, { new: true, runValidators: true });
+      } else {
+        await Student.create({ name, rollNumber, department, year, userId: user._id });
       }
     }
 
-    // Do NOT generate token for pending users
-    res.status(201).json({
-      message: 'Registration successful! Your account is pending admin approval.',
+    return res.status(201).json({
+      message: 'Registration successful. Your account is pending administrator approval.',
       _id: user._id,
       name: user.name,
       email: user.email,
       role: user.role,
-      status: user.status
+      status: user.status,
     });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return next(error);
   }
 });
 
-// POST /api/auth/login
-router.post('/login', async (req, res) => {
+router.post('/login', loginLimiter, validate(schemas.login), async (req, res, next) => {
   try {
     const { email, password } = req.body;
-    const normalizedEmail = String(email || '').trim().toLowerCase();
+    const user = await User.findOne({ email }).select('+tokenVersion +loginAttempts +lockUntil');
+    if (!user) return res.status(401).json({ message: 'Invalid email or password' });
 
-    if (!normalizedEmail || !password) {
-      return res.status(400).json({ message: 'Email and password are required' });
+    if (user.lockUntil && user.lockUntil > new Date()) {
+      return res.status(429).json({ message: 'Too many unsuccessful attempts. Please try again later.' });
     }
 
-    // Find user by email
-    const user = await User.findOne({ email: normalizedEmail });
-    if (!user) {
-      return res.status(401).json({ message: 'Invalid email or password' });
-    }
-
-    // Check password
     const isMatch = await user.comparePassword(password);
     if (!isMatch) {
+      const attempts = (user.loginAttempts || 0) + 1;
+      user.loginAttempts = attempts >= 5 ? 0 : attempts;
+      user.lockUntil = attempts >= 5 ? new Date(Date.now() + 15 * 60 * 1000) : undefined;
+      await user.save({ validateBeforeSave: false });
       return res.status(401).json({ message: 'Invalid email or password' });
     }
 
-    // Check account status
-    if (user.status === 'PENDING') {
-      return res.status(403).json({ message: 'Your account is waiting for admin approval.' });
-    }
-    if (user.status === 'REJECTED') {
-      return res.status(403).json({ message: 'Your account request was rejected.' });
-    }
-    if (user.status === 'BLOCKED') {
-      return res.status(403).json({ message: 'Your account has been blocked by admin.' });
+    if (user.status !== 'APPROVED') {
+      const messages = {
+        PENDING: 'Your account is waiting for administrator approval.',
+        REJECTED: 'Your account request was rejected.',
+        BLOCKED: 'Your account has been blocked by an administrator.',
+      };
+      return res.status(403).json({ message: messages[user.status] || 'Your account cannot sign in.' });
     }
 
-    const token = generateToken(user._id);
-
-    // If student, also return student info
-    let studentInfo = null;
-    if (user.role === 'student') {
-      studentInfo = await Student.findOne({ userId: user._id });
+    if (user.loginAttempts || user.lockUntil) {
+      user.loginAttempts = 0;
+      user.lockUntil = undefined;
+      await user.save({ validateBeforeSave: false });
     }
 
-    res.json({
+    const studentInfo = user.role === 'student' ? await Student.findOne({ userId: user._id }) : null;
+    return res.json({
       _id: user._id,
       name: user.name,
       email: user.email,
       role: user.role,
       status: user.status,
       studentInfo,
-      token,
+      token: generateToken(user),
     });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return next(error);
   }
 });
 
-// GET /api/auth/me — Get current user
-router.get('/me', protect, async (req, res) => {
+router.get('/me', protect, async (req, res, next) => {
   try {
     const user = await User.findById(req.user._id).select('-password');
-    let studentInfo = null;
-    if (user.role === 'student') {
-      studentInfo = await Student.findOne({ userId: user._id });
-    }
-    res.json({ ...user.toObject(), studentInfo });
+    const studentInfo = user.role === 'student' ? await Student.findOne({ userId: user._id }) : null;
+    return res.json({ ...user.toObject(), studentInfo });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return next(error);
   }
 });
 

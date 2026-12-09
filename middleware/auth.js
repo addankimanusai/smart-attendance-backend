@@ -14,17 +14,26 @@ const protect = async (req, res, next) => {
       return res.status(401).json({ message: 'Not authorized, no token' });
     }
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    req.user = await User.findById(decoded.id).select('-password');
+    const decoded = jwt.verify(token, process.env.JWT_SECRET, {
+      issuer: process.env.JWT_ISSUER || 'smart-attendance-api',
+      audience: process.env.JWT_AUDIENCE || 'smart-attendance-client',
+    });
+    req.user = await User.findById(decoded.id).select('-password +tokenVersion');
 
     if (!req.user) {
       return res.status(401).json({ message: 'User not found' });
+    }
+
+    if (decoded.tokenVersion !== req.user.tokenVersion) {
+      return res.status(401).json({ message: 'Session is no longer valid. Please sign in again.' });
     }
 
     // Double check status to prevent suspended users from using tokens
     if (req.user.status !== 'APPROVED') {
       return res.status(403).json({ message: `Account is ${req.user.status}` });
     }
+
+    req.user.tokenVersion = undefined;
 
     next();
   } catch (error) {
